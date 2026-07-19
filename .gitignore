@@ -1,0 +1,13 @@
+data/
+*.duckdb
+*.parquet
+raw/
+.cache/
+.env
+*.key
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+.DS_Store

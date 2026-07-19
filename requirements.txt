@@ -1,0 +1,7 @@
+# Runtime is stdlib-only by design; these are storage, test and TLS-trust deps.
+duckdb>=1.0        # storage (schema/*.sql, loaders)
+pytest>=7.0        # test suite (fixtures-only, no live calls)
+truststore>=0.10   # Windows TLS: use the OS trust store for connector HTTPS
+#
+# Optional — the dashboard only:
+#   pip install streamlit pandas
