@@ -20,6 +20,12 @@ from entity.resolve import sql_norm_ico          # jediný kanonický IČO norma
 # na EU strane správa identicky.
 COL_TOL = 0.005
 
+# D-066: zdrojové dátumy dokladov nesú nemožné roky (videný rozsah 1922..7202) —
+# parsovali sa ako platné a špinili per-rok buckety aj VIOLATION flagy. Year-
+# plausibility gate (v duchu amount gate): rok sa uzná len ak padne do okna.
+# EU 2014-2020 program + margin na predfinancovanie a uzávierku; ľahko doladiteľné.
+EU_YEAR_MIN, EU_YEAR_MAX = 2007, 2027
+
 # ESA2010 sektor z prvých 2 číslic esa2010_code — bit-for-bit ako flow.py._SECTOR.
 _SECTOR_CASE = (
     "CASE substr(MAX(esa2010_code), 1, 2) "
@@ -120,30 +126,42 @@ def assert_eu_sector_sink(conn) -> None:
 def build_eu_col(conn) -> dict:
     """E-col — stĺpcová identita: ročné EU príjmy dodávateľa vs jeho vykázaný obrat.
 
-    Per-rok (dátum úhrady, inak dátum vyhotovenia — oba z detailu, D-064) oproti
+    Per-rok (dátum úhrady, inak vyhotovenie — oba z detailu, D-064 — ale len ak rok
+    padne do EU_YEAR_MIN..EU_YEAR_MAX, D-066 plausibility gate) oproti
     AVG-ročnému obratu (recent_revenue/rev_years z entity_state_dependence —
     rovnaký D-055 bound ako §5b col os). Mapovanie
     dodávateľ IČO → entity_id (== rpo_id) cez er_entity.ico_norm; obrat cez to
     entity. EU príjem je HRUBÝ objem dokladov (nie čistý tok), takže signál je
     ešte mäkší než §5b observed — note to pomenúva; VIOLATION = 'na kontrolu'.
 
-    Doklady s dodávateľom+sumou ale BEZ dátumu → pomenovaná pile 'no_year' (nedajú
-    sa priradiť roku), nič sa nezahodí ticho (assert_eu_col_coverage). Keď obrat/ER
+    Doklady s dodávateľom+sumou ale bez HODNOVERNÉHO dátumu (žiaden rok v okne — buď
+    bez dátumu, alebo oba dátumy mimo okna) → pomenovaná pile 'no_year' (nedajú sa
+    priradiť roku), nič sa nezahodí ticho (assert_eu_col_coverage). Keď obrat/ER
     tabuľky chýbajú (čerstvá DB), degradácia je čistá: obrat NULL → status
     no_control, label = IČO — nikdy sa nič nevymyslí."""
     conn.execute("DELETE FROM eu_flow_col")
     conn.execute("DELETE FROM eu_flow_col_excluded")
 
-    # Rok = dátum úhrady prednostne, inak dátum vyhotovenia (oba z detailu, D-064).
-    doc_date = "COALESCE(datum_uhrady, datum_vyhotovenia)"
+    # Rok = prvý HODNOVERNÝ z (dátum úhrady, dátum vyhotovenia — oba z detailu,
+    # D-064), ktorého rok padne do okna EU_YEAR_MIN..EU_YEAR_MAX; inak NULL → no_year.
+    # D-066: zdrojové dátumy nesú nemožné roky (1922/7202) čo sa parsujú ako platné
+    # a špinia rok-buckety aj VIOLATION flagy. Plausibility výber (nie holý COALESCE):
+    # úhrada ak je v okne, inak vyhotovenie ak je v okne, inak NULL — rieši out-of-range
+    # roky aj recovery, keď jeden dátum je zlý a druhý dobrý.
+    plausible_year = (
+        f"CASE WHEN EXTRACT(year FROM datum_uhrady) BETWEEN {EU_YEAR_MIN} AND {EU_YEAR_MAX} "
+        f"THEN EXTRACT(year FROM datum_uhrady) "
+        f"WHEN EXTRACT(year FROM datum_vyhotovenia) BETWEEN {EU_YEAR_MIN} AND {EU_YEAR_MAX} "
+        f"THEN EXTRACT(year FROM datum_vyhotovenia) END")
 
-    # no_year pile: dodávateľ+suma prítomné, ale ŽIADEN dátum (jediný riadok, ak >0).
+    # no_year pile: dodávateľ+suma prítomné, ale ŽIADEN hodnoverný rok v okne (buď bez
+    # dátumu, alebo oba dátumy mimo okna) — jediný riadok, ak >0.
     conn.execute(f"""
         INSERT INTO eu_flow_col_excluded (reason, n_docs, eur, derived_at)
         SELECT 'no_year', COUNT(*), SUM(celkova_vyska), now()
         FROM eu_payment_doc
         WHERE dodavatel_ico IS NOT NULL AND celkova_vyska IS NOT NULL
-          AND {doc_date} IS NULL
+          AND ({plausible_year}) IS NULL
         HAVING COUNT(*) > 0""")
 
     has_dep = conn.execute("SELECT 1 FROM information_schema.tables "
@@ -176,12 +194,12 @@ def build_eu_col(conn) -> dict:
           (period_year, payee_ico, payee_entity, payee_label, eu_receipts, n_docs,
            turnover, residual, status, note, derived_at)
         WITH {turn_cte}{ent_cte}g AS (
-          SELECT CAST(EXTRACT(year FROM {doc_date}) AS INTEGER) AS yr,
+          SELECT CAST({plausible_year} AS INTEGER) AS yr,
                  {sql_norm_ico('dodavatel_ico')} AS ico_n,
                  SUM(celkova_vyska) AS receipts, COUNT(*) AS n_docs
           FROM eu_payment_doc
           WHERE dodavatel_ico IS NOT NULL AND celkova_vyska IS NOT NULL
-            AND {doc_date} IS NOT NULL
+            AND ({plausible_year}) IS NOT NULL
           GROUP BY 1, 2)
         SELECT g.yr, g.ico_n, {ent_id_sel}, {label_sel}, g.receipts, g.n_docs,
                {turn_sel}, {turn_sel} - g.receipts,

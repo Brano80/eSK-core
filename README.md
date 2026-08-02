@@ -1,13 +1,13 @@
 # eSK core
 
-Open-source core of **eSK**, a **digital twin of Slovak public money flow**: a
-consistency-gated, AI-queryable model built entirely from official public
-registers.
+Open-source core of **eSK**, a **digital twin of Slovak public money**, reconciled
+from the official public registers. A consistency-gated, AI-queryable model. The
+method, not the data.
 
 *eSK is an independent research project. It is not affiliated with, endorsed by,
 or operated by any state body.*
 
-This repository holds the **method, not the data**: the register connectors, the
+This repository holds that method: the register connectors, the
 data-quality gates, the entity and person resolution logic, the canonical schema,
 the reconciliation engine that balances money-flows through the gate, and the
 provenance-gated query layer. The resolved database, the derived signals, and all

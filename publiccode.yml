@@ -2,7 +2,7 @@ publiccodeYmlVersion: "0.4"
 
 name: eSK core
 url: "https://github.com/Brano80/eSK-core"
-softwareVersion: "0.2.0"
+softwareVersion: "0.3.0"
 releaseDate: "2026-08-02"
 softwareType: library
 developmentStatus: development
@@ -21,8 +21,8 @@ description:
   en:
     localisedName: eSK core
     shortDescription: >-
-      Digital twin of Slovak public money flow, built from public
-      registers
+      Digital twin of Slovak public money, reconciled from the official public
+      registers. The method, not the data.
     longDescription: >
       eSK core is the open method behind eSK: connectors for the Slovak
       public registers (RPO legal entities — also via the Ekosystém RPO V2 bulk
@@ -41,7 +41,7 @@ description:
       (E0). Every figure carries its provenance, contract amounts are labelled as
       ordinal commitments rather than payments, published-invoice payments are
       kept apart from those commitments as the realised leg, and every signal is
-      a review item with evidence — the model draws no conclusions about any
+      a review item with evidence, and the model draws no conclusions about any
       party. The resolved database, the derived signals and all person-level data
       are deliberately NOT part of this repository; see GOVERNANCE.md for the
       boundary and its legal basis.

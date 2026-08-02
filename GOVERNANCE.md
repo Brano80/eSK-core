@@ -1,6 +1,6 @@
 # Governance — what is public, what is not, and why
 
-eSK is a digital twin of Slovak public money flow, built from
+eSK is a digital twin of Slovak public money, reconciled from the
 official public registers. It is an independent research project, not affiliated
 with any state body. This
 document states the boundary between the open core and the private layer, the

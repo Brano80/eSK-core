@@ -157,13 +157,45 @@ def test_col_degrades_without_turnover_tables(db):
 
 
 def test_col_year_falls_back_to_datum_vyhotovenia(db):
-    """D-064: keď chýba dátum úhrady, rok sa berie z dátumu vyhotovenia (COALESCE)."""
+    """D-064: keď chýba dátum úhrady, rok sa berie z dátumu vyhotovenia."""
     db.execute("UPDATE eu_payment_doc SET datum_uhrady = NULL, "
                "datum_vyhotovenia = DATE '2017-09-01' WHERE itms_id IN (1, 2)")
     eu_flow.build_eu_col(db)
     row = db.execute("SELECT period_year, eu_receipts FROM eu_flow_col "
                      "WHERE payee_ico='22222222'").fetchone()
     assert row == (2017, 1500.0)                     # rok z vyhotovenia, nie no_year
+
+
+def test_col_out_of_range_year_goes_to_no_year(db):
+    """D-066: zdrojový dátum s nemožným rokom (7202, druhý dátum tiež mimo okna) sa
+    nesmie sparsovať do rok-bucketu — doklad padne do no_year pile."""
+    db.execute("UPDATE eu_payment_doc SET datum_uhrady = DATE '2018-05-01' WHERE itms_id = 2")
+    db.execute("UPDATE eu_payment_doc SET datum_uhrady = DATE '7202-01-01', "
+               "datum_vyhotovenia = DATE '1922-01-01' WHERE itms_id = 1")
+    eu_flow.build_eu_col(db)
+    # jediný bucket: dodávateľ 22222222 rok 2018 = 500 (doklad 2). Doklad 1 (1000, oba
+    # dátumy mimo okna) doň NEsmie spadnúť.
+    rows = db.execute("SELECT payee_ico, period_year, eu_receipts FROM eu_flow_col").fetchall()
+    assert rows == [("22222222", 2018, 500.0)]
+    # doklad 1 (1000, out-of-range) + doklad 3 (2000, bez dátumu) + doklad 5 (400, bez
+    # dátumu) → no_year, nie do vedra
+    assert db.execute("SELECT n_docs, eur FROM eu_flow_col_excluded "
+                      "WHERE reason='no_year'").fetchone() == (3, 3400.0)
+    # žiadny riadok v eu_flow_col nemá rok mimo okna
+    assert db.execute(
+        "SELECT COUNT(*) FROM eu_flow_col WHERE period_year NOT BETWEEN ? AND ?",
+        [eu_flow.EU_YEAR_MIN, eu_flow.EU_YEAR_MAX]).fetchone()[0] == 0
+
+
+def test_col_recovers_year_from_plausible_vyhotovenie(db):
+    """D-066: keď datum_uhrady má nemožný rok ale datum_vyhotovenia je v okne, vezme
+    sa vyhotovenie (recovery), nie no_year."""
+    db.execute("UPDATE eu_payment_doc SET datum_uhrady = DATE '7202-01-01', "
+               "datum_vyhotovenia = DATE '2019-09-01' WHERE itms_id IN (1, 2)")
+    eu_flow.build_eu_col(db)
+    row = db.execute("SELECT period_year, eu_receipts FROM eu_flow_col "
+                     "WHERE payee_ico='22222222'").fetchone()
+    assert row == (2019, 1500.0)          # rok z vyhotovenia (úhrada mimo okna), 1000+500
 
 
 def test_date_merge_sql_populates_and_coalesces():
