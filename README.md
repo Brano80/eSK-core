@@ -1,6 +1,6 @@
 # eSK core
 
-Open-source core of **eSK**, a **digital twin of the Slovak public money**: a
+Open-source core of **eSK**, a **digital twin of Slovak public money flow**: a
 consistency-gated, AI-queryable model built entirely from official public
 registers.
 
