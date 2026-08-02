@@ -3,5 +3,11 @@ duckdb>=1.0        # storage (schema/*.sql, loaders)
 pytest>=7.0        # test suite (fixtures-only, no live calls)
 truststore>=0.10   # Windows TLS: use the OS trust store for connector HTTPS
 #
+# Optional — the amended-contracts harvest only (connectors/crz_browser.py):
+# the CRZ /doplnene-zmluvy/ listing sits behind a bot guard that stalls plain
+# urllib (D-059); the browser fetcher clears it. Core connectors/engine never
+# import this, so it stays out of the default install.
+#   pip install playwright  &&  python -m playwright install chromium
+#
 # Optional — the dashboard only:
-#   pip install streamlit pandas
+#   pip install streamlit pandas streamlit-echarts

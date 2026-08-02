@@ -106,6 +106,24 @@ def esk_foreign_owners(top_n: int = 20) -> str:
     return _dump(api.foreign_owners(top_n=top_n))
 
 
+@mcp.tool(name="esk_supplier_payments",
+          annotations={"title": "What a supplier was actually PAID", **_RO})
+def esk_supplier_payments(q: str, max_bodies: int = 15) -> str:
+    """Realised payments to a supplier from § 5b invoices, broken down by public
+    body. Supplier-level because per-payment contract linkage is only ~16 %
+    reliable; here the euro figure is exact. Coverage is PARTIAL (loaded feeds
+    only) and travels in the payload. Returns a GraphAnswer JSON."""
+    return _dump(api.supplier_payments(q, max_bodies=max_bodies))
+
+
+@mcp.tool(name="esk_cross_body_suppliers",
+          annotations={"title": "Suppliers paid by several public bodies", **_RO})
+def esk_cross_body_suppliers(min_bodies: int = 3, top_n: int = 20) -> str:
+    """Firms invoicing several public bodies — a cross-register view no single
+    register provides. A structural fact, not a signal about any party. JSON."""
+    return _dump(api.cross_body_suppliers(min_bodies=min_bodies, top_n=top_n))
+
+
 @mcp.tool(name="esk_data_quality",
           annotations={"title": "Coverage & exclusions (the honesty tool)", **_RO})
 def esk_data_quality() -> str:

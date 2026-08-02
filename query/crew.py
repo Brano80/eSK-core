@@ -84,6 +84,16 @@ def plan(request: str) -> CrewPlan:
         bucket = "flag" if has(" flag", " shell", " podozri", " dormant") else "ranked"
         return CrewPlan("state_dependence", {"bucket": bucket, "top_n": 15},
                         f"state-contract intensity ({bucket})")
+    if has(" viacer", " naprieč", " napriec", " cross-body", " several public",
+           " multiple public", " viac úradov", " viac uradov", " viac orgánov",
+           " viac organov"):
+        return CrewPlan("cross_body_suppliers", {"min_bodies": 3, "top_n": 20},
+                        "suppliers paid by several public bodies")
+    if has(" zaplat", " uhrad", " faktúr", " faktur", " platb", " paid",
+           " payment", " invoice", " koľko dostal", " kolko dostal",
+           " koľko dostala", " kolko dostala"):
+        return CrewPlan("supplier_payments", {"q": subj or ""},
+                        "realised payments to a supplier")
     if subj:
         return CrewPlan("entity_profile", {"q": subj}, "entity profile")
     return CrewPlan("find_entity", {"q": (request or "").strip()}, "entity search")

@@ -41,6 +41,8 @@ def resolve_persons(conn) -> dict:
 
     conn.execute(f"""
         INSERT INTO person_entity
+        (person_id, canonical_name, surname_norm, forename_norm, dob,
+         n_records, confidence, method, derived_at, provenance)
         SELECT k.person_id,
                MAX(p.orig_fore) || ' ' || MAX(p.orig_sur) AS canonical_name,
                k.sur, k.fore, k.dob,
@@ -57,6 +59,8 @@ def resolve_persons(conn) -> dict:
     """)
     conn.execute(f"""
         INSERT INTO person_edge
+        (person_id, source_table, source_id, method, confidence, derived_at,
+         provenance)
         SELECT k.person_id, p.src_table, p.src_id,
                CASE WHEN k.dob IS NOT NULL THEN 'name_dob' ELSE 'name_only' END,
                CASE WHEN k.dob IS NOT NULL THEN {NAME_DOB_CONF} ELSE {NAME_ONLY_CONF} END,

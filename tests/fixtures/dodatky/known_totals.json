@@ -1,0 +1,93 @@
+{
+  "_source": "Read off crz.gov.sk contract pages 2026-07-21 (all five pages fetched in full, amendment lines transcribed verbatim). Dump columns come from crz_contract. Provenance: observed / observed.",
+  "_finding": "The page carries TWO amounts: 'Zmluvne dohodnutá čiastka' and 'Celková čiastka'. Our dump maps them as amount_contract and amount_total, where amount_total is a SNAPSHOT of Celková as of dump_date. The reconciling identity is: Celková = Zmluvne dohodnutá + SUM(dodatky, signed). Holds to the cent on 4 of 5. Cronson 2024-099-118 leaves an unexplained residual of 334,406.33 that already existed at dump time — a register anomaly to flag, not to absorb.",
+  "_why_this_fixture": "D-013. The refuted formula used amount_total as the base. It happens to be right whenever no amendment predates the dump (Amberg, both late SYTIQ contracts) and wrong otherwise. A check built on those cases alone would approve the wrong base.",
+  "identity": "celkova = zmluvne_dohodnuta + sum(dodatky)",
+  "contracts": [
+    {
+      "contract_number": "2023-099-091",
+      "crz_id": 8142094,
+      "supplier": "Amberg Engineering Slovakia, s.r.o.",
+      "zmluvne_dohodnuta": 1428000.0,
+      "celkova": 2042400.0,
+      "dump_amount_contract": 1428000.0,
+      "dump_amount_total": 1428000.0,
+      "dump_date": "2023-07-27",
+      "dodatky": [
+        0.0,
+        614400.0
+      ],
+      "identity_holds": true
+    },
+    {
+      "contract_number": "2024-099-118",
+      "crz_id": 10088200,
+      "supplier": "Cronson, s.r.o.",
+      "zmluvne_dohodnuta": 13376253.16,
+      "celkova": 14408508.24,
+      "dump_amount_contract": 13376253.16,
+      "dump_amount_total": 14412660.79,
+      "dump_date": "2025-06-02",
+      "dodatky": [
+        528396.63,
+        173604.67,
+        -4152.55
+      ],
+      "identity_holds": false,
+      "residual": 334406.33,
+      "note": "Unexplained residual, present at dump time too. Candidate causes: a withdrawn or renumbered amendment, or a later revision of the agreed amount. Must be FLAGGED by any implementation, never silently absorbed."
+    },
+    {
+      "contract_number": "2025-099-045",
+      "crz_id": 10864220,
+      "supplier": "SYTIQ a.s.",
+      "zmluvne_dohodnuta": 31951962.1,
+      "celkova": 35017702.7,
+      "dump_amount_contract": 31951962.1,
+      "dump_amount_total": 31951962.1,
+      "dump_date": "2025-05-30",
+      "dodatky": [
+        930146.53,
+        1834918.83,
+        536520.71,
+        -40635.65,
+        -107754.2,
+        -87455.63
+      ],
+      "identity_holds": true,
+      "tolerance_note": "closes to 1 cent (rounding)"
+    },
+    {
+      "contract_number": "2025-099-090",
+      "crz_id": 11797795,
+      "supplier": "SYTIQ a.s.",
+      "zmluvne_dohodnuta": 8453694.32,
+      "celkova": 7813057.03,
+      "dump_amount_contract": 8453694.32,
+      "dump_amount_total": 8453694.32,
+      "dump_date": "2025-12-23",
+      "dodatky": [
+        -973162.88,
+        377729.94,
+        -45204.35
+      ],
+      "identity_holds": true
+    },
+    {
+      "contract_number": "2025-099-089",
+      "crz_id": 11797702,
+      "supplier": "SYTIQ a.s.",
+      "zmluvne_dohodnuta": 4856042.3,
+      "celkova": 5241302.87,
+      "dump_amount_contract": 4856042.3,
+      "dump_amount_total": 4856042.3,
+      "dump_date": "2025-12-23",
+      "dodatky": [
+        416020.37,
+        -30759.8
+      ],
+      "identity_holds": true
+    }
+  ],
+  "_sign_convention": "residual = celkova - (zmluvne_dohodnuta + sum(dodatky)). POSITIVE = the page total is HIGHER than the listed amendments explain (something is missing from the list). NEGATIVE = the total does not include amendments that are listed. Unified with connectors/crz_dodatky.py 2026-07-22 after the two disagreed on sign (D-020)."
+}

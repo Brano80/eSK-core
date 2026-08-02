@@ -22,6 +22,7 @@ norm_name mirror the SQL expressions and exist for scripts and tests.
 """
 from __future__ import annotations
 
+import re
 import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,13 +33,51 @@ def _now() -> str:
 
 
 def norm_ico(raw: str | None) -> str | None:
-    """Zero-pad numeric IČO to 8 digits; pass non-numeric through stripped."""
+    """Normalise a party's IČO token to 8 digits, or QUARANTINE it to None.
+
+    An IČO is 8 digits. Anything a register writes into that field which is not a
+    number is not an identifier, and must never act as a join key — D-030 measured
+    what happens when it does ('00000000' welded 5,750 unrelated names into one
+    fake entity), and D-042 found the same failure one layer up: 11,362 junk keys
+    in the name dictionary ('FOnepodnikateľ', 'xx', 'viďdolu'), which had already
+    attributed €1.19M of invoices to entities that do not exist.
+
+    Recovered, because the digits are unambiguously there:
+      'IČO:37813277' -> 37813277   (label left in the field)
+      '.36038351'    -> 36038351   (stray edge punctuation)
+      '039691'       -> 00039691   (leading zeros dropped by a spreadsheet)
+      '037813501'    -> 37813501   (9 digits, leading zero: the Excel text artifact)
+
+    Quarantined, because padding them would FABRICATE an identifier:
+      '620707/7'   birth number      '29.6.1957'  a date
+      '306-1815'   document number   '3668997O'   letter O for a zero
+      'FO'         'natural person' placeholder — a class, not an entity
+      '972417831'  9+ digits with no leading zero: foreign or two ids concatenated
+
+    Left as it was (D-042b): a 1–3 digit token still pads. RPO holds 10 real
+    entities with 2–3 significant digits, so a floor here would be a guess in both
+    directions; it needs the full mirror to settle.
+    """
     if raw is None:
         return None
-    s = raw.strip().replace(" ", "")
+    s = "".join(str(raw).split())                     # drop ALL whitespace
     if not s:
         return None
-    return s.zfill(8) if s.isdigit() and len(s) <= 8 else s
+    s = unicodedata.normalize("NFKD", s)
+    # Mn/Me = combining marks, Cf = invisible format characters. Testing
+    # unicodedata.combining() alone is not enough: the COMBINING GRAPHEME JOINER
+    # has combining class 0, so '\u034f37813129' kept its joiners and quarantined a
+    # perfectly good IČO — found by the twin test, not by reading the code.
+    s = "".join(c for c in s if unicodedata.category(c) not in ("Mn", "Me", "Cf"))
+    s = re.sub(r"^(?:ico|ic)[:.\-]*", "", s, flags=re.IGNORECASE)
+    s = s.strip(".,-;:")
+    if not s.isdigit():                               # letters or INTERNAL punctuation
+        return None
+    if set(s) == {"0"}:                               # '0', '00000000', ... (D-030)
+        return None
+    if len(s) == 9 and s[0] == "0":
+        s = s[1:]
+    return s.zfill(8) if len(s) <= 8 else None
 
 
 def norm_name(raw: str | None) -> str | None:
@@ -52,9 +91,33 @@ def norm_name(raw: str | None) -> str | None:
 
 
 # SQL twins of the normalizers (DuckDB built-ins)
-_SQL_ICO = ("CASE WHEN x = '' THEN NULL "
-            "WHEN regexp_matches(x, '^[0-9]{1,8}$') THEN lpad(x, 8, '0') "
-            "ELSE x END")
+# SQL twin of norm_ico — MUST stay byte-for-byte equivalent (lesson 2026-07-13).
+# Placeholder quarantine mirrors the Python: all-zeros and pure-punctuation -> NULL.
+def sql_norm_ico(col: str = "x") -> str:
+    r"""The SQL twin of norm_ico, applied to any column expression.
+
+    One builder, so every layer keys IČOs the same way. Before D-043 the query
+    layer had its own `lpad(regexp_replace(...))`, which stripped the non-digits
+    out of junk and padded the remainder — turning '0', 'None' and 'viďdolu' into
+    the single fake entity '00000000'. Ad-hoc normalisation IS the bug; call this.
+
+    The character class is wide on purpose. Registers publish IČOs containing
+    non-breaking spaces ('34 000\xa0666'), zero-width spaces, LTR marks and
+    combining grapheme joiners. Every one of those was found by the twin test
+    against the live corpus, none by reading the code: \p{Z} separators,
+    \p{Cf} format characters, \p{M} marks."""
+    x = (f"regexp_replace(strip_accents({col}), "
+         "'[\\s\\p{Z}\\p{Cf}\\p{M}]', '', 'g')")
+    y = f"trim(regexp_replace({x}, '^(ico|ic)[:.-]*', '', 'i'), '.,-;:')"
+    return (f"CASE WHEN NOT regexp_matches({y}, '^[0-9]+$') THEN NULL "
+            f"WHEN regexp_matches({y}, '^0+$') THEN NULL "
+            f"WHEN length({y}) = 9 AND starts_with({y}, '0') "
+            f"THEN lpad(substr({y}, 2), 8, '0') "
+            f"WHEN length({y}) <= 8 THEN lpad({y}, 8, '0') ELSE NULL END")
+
+
+_SQL_ICO = sql_norm_ico("x")
+
 _SQL_NAME = ("nullif(rtrim(trim(regexp_replace(strip_accents(lower({c})), "
              "'\\s+', ' ', 'g')), ' .,'), '')")
 
@@ -68,6 +131,8 @@ def build_entities_from_rpo(conn) -> int:
     conn.execute("DELETE FROM er_entity")
     conn.execute(f"""
         INSERT INTO er_entity
+        (entity_id, canonical_name, ico_norm, terminated,
+         source_register_code, derived_at)
         SELECT e.rpo_id,
                (SELECT n.name FROM rpo_entity_name n
                 WHERE n.rpo_id = e.rpo_id AND n.valid_to IS NULL
@@ -139,6 +204,8 @@ def _resolve_source(conn, source_table: str, source_sql: str) -> None:
     now = _now()
     conn.execute(f"""
         INSERT INTO er_edge
+        (entity_id, source_table, source_id, method, confidence, evidence,
+         derived_at)
         SELECT CASE WHEN n_cand = 1 THEN exact_id
                     WHEN n_alive = 1 THEN alive_id
                     ELSE name_id END,
@@ -159,6 +226,7 @@ def _resolve_source(conn, source_table: str, source_sql: str) -> None:
         [source_table, now])
     conn.execute("""
         INSERT INTO er_unresolved
+        (source_table, source_id, key_tried, reason, evidence, derived_at)
         SELECT ?, source_id, ico_norm,
                CASE WHEN n_cand = -1 THEN 'no_ico'
                     WHEN n_cand = 0 THEN 'ico_no_candidate'
@@ -223,6 +291,44 @@ def resolve_crz_parties(conn) -> None:
                         f"FROM crz_contract")
     # entities with no rpo_entity_name now get a name from their CRZ contracts
     backfill_canonical_names(conn)
+
+
+def build_name_variants(conn) -> int:
+    """Every distinct party-name spelling per real IČO, with frequency.
+
+    Set-based, idempotent. Keys are normalised by the SQL twin of norm_ico, so the
+    placeholder quarantine (D-030) applies here too — no fake IČO can collect
+    variants. Marks the modal spelling per IČO as canonical (the same choice
+    backfill_canonical_names makes). Returns the row count.
+
+    This is the discarded-variant asset the clean-data plan calls Tier 1 #4."""
+    conn.execute("DELETE FROM er_name_variant")
+    name_norm = _SQL_NAME.format(c="nm")
+    conn.execute(f"""
+      INSERT INTO er_name_variant
+        (ico_norm, name_variant, name_norm, n, is_canonical, derived_at)
+      WITH parties AS (
+        SELECT (SELECT {_SQL_ICO} FROM
+                  (SELECT trim(replace(coalesce(party1_ico,''),' ','')) AS x)) AS ico_norm,
+               party1_name AS nm FROM crz_contract
+        UNION ALL
+        SELECT (SELECT {_SQL_ICO} FROM
+                  (SELECT trim(replace(coalesce(party2_ico,''),' ','')) AS x)),
+               party2_name FROM crz_contract),
+      counted AS (
+        SELECT ico_norm, trim(nm) AS name_variant, {name_norm} AS name_norm,
+               COUNT(*) AS n
+        FROM parties
+        WHERE ico_norm IS NOT NULL AND nm IS NOT NULL AND trim(nm) <> ''
+        GROUP BY 1, 2, 3),
+      ranked AS (
+        SELECT *, ROW_NUMBER() OVER (PARTITION BY ico_norm ORDER BY n DESC,
+                                     name_variant) AS rn
+        FROM counted)
+      SELECT ico_norm, name_variant, name_norm, n, (rn = 1) AS is_canonical, now()
+      FROM ranked""")
+    n, = conn.execute("SELECT COUNT(*) FROM er_name_variant").fetchone()
+    return n
 
 
 def resolution_stats(conn) -> dict:

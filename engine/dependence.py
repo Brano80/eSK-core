@@ -31,6 +31,8 @@ def compute_dependence(conn, revenue_floor: float = 1e6,
     conn.execute("DELETE FROM entity_state_dependence")
     conn.execute(f"""
         INSERT INTO entity_state_dependence
+          (entity_id, canonical_name, rev_years, recent_revenue, recent_state,
+           lifetime_state, dep_recent, bucket, derived_at, provenance)
         WITH party AS (
           SELECT c.crz_id, c.amount_total, year(c.date_signed) AS yr,
                  e1.entity_id ent1, r1.esa2010_code esa1,

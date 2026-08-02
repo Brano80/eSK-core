@@ -13,7 +13,7 @@ from query import graph_answer as ga
 
 ROOT = Path(__file__).resolve().parents[1]
 SCHEMAS = ["er_v0.sql", "crz_v0.sql", "crz_quality_v0.sql",
-           "ruz_quality_v0.sql", "rpvs_v0.sql"]
+           "ruz_quality_v0.sql", "rpvs_v0.sql", "pipeline_v0.sql"]
 
 DOB_A = "1970-01-01"     # planted; must be omitted from payloads
 DOB_B = "1965-05-05"
@@ -45,6 +45,10 @@ def conn():
               "(9001,8000000,'ok','within_bounds',now(),'derived'),"
               "(9002,230000000000,'implausible','exceeds_single_contract_ceiling',now(),'derived'),"
               "(9003,15000000,'ok','within_bounds',now(),'derived')")
+    c.execute("INSERT INTO crz_raw (dump_date, url, path, sha256, n_records, "
+              "fetched_at) VALUES (DATE '2026-07-11','u','p','s',2,now())")
+    c.execute("INSERT INTO pipeline_run VALUES "
+              "(1, 'crz_incremental', now(), now(), 'ok', 2, 'test')")
     c.execute("INSERT INTO rpvs_pvs (pvs_id, partner_id, ico, platnost_do) VALUES "
               "(1,77,'00011122',NULL),(3,88,'00022233',NULL)")
     c.execute("INSERT INTO rpvs_kuv (kuv_id, partner_id, meno, priezvisko, "
@@ -154,3 +158,28 @@ def test_data_quality_reports_exclusions(conn):
     assert r["amount_flags"]["ok"] == 2 and r["amount_flags"]["implausible"] == 1
     assert r["dependence_buckets"]["ranked"] == 2
     assert r["entities"] == 2
+    f = r["freshness"]
+    assert f["contracts_as_of"] == "2026-07-11"
+    assert f["days_behind"] is not None and f["last_successful_refresh"]
+
+
+def test_data_quality_counts_junk_ico_keys(tmp_path):
+    """D-042's check: an IČO key that is not 8 digits must be visible and 0.
+
+    The engine cannot tell a junk key from a real one at query time — a join merges
+    on whatever is there — so the count belongs in the honesty tool, where the gate
+    and a human both see it."""
+    import duckdb
+    from query import esk_api as api
+    c = duckdb.connect(":memory:")
+    c.execute("""CREATE TABLE er_entity (entity_id BIGINT, canonical_name VARCHAR,
+        ico_norm VARCHAR, terminated DATE)""")
+    c.execute("CREATE TABLE er_name_variant (ico_norm VARCHAR, name_variant VARCHAR)")
+    c.executemany("INSERT INTO er_entity VALUES (?,?,?,NULL)",
+                  [(1, "Firma", "36065340"), (2, "Junk", "FOnepodnikateľ")])
+    c.executemany("INSERT INTO er_name_variant VALUES (?,?)",
+                  [("36065340", "Firma"), ("viďdolu", "kto vie")])
+    q = api.data_quality(conn=c)["signal"]["junk_ico_keys"]
+    assert q["er_entity"] == 1
+    assert q["er_name_variant"] == 1
+    assert q["faktura_supplier_link"] is None      # absent table stays honest, not 0

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import os
 import re
+from datetime import date
 from typing import Any, Dict, List, Optional
 
 import duckdb
@@ -28,7 +29,11 @@ _DB_DEFAULT = os.path.join(_ROOT, "data", "fineco.duckdb")
 _CONN_CACHE: Dict[str, Any] = {}
 
 _CRZ_PARTY = ("crz_party1", "crz_party2")
-_ICO_NORM = "lpad(regexp_replace(coalesce({c},''),'[^0-9]','','g'),8,'0')"
+# D-043: there is exactly ONE way to key an IČO, and it lives in entity.resolve.
+# The expression that used to sit here stripped the non-digits out of junk and
+# padded what was left, so '0', 'None' and 'viďdolu' all became '00000000' — one
+# fake entity holding 1,202 different supplier names and €82.6M of invoices.
+from entity.resolve import norm_ico as _norm_ico_py, sql_norm_ico  # noqa: E402
 
 
 # --------------------------------------------------------------------------- #
@@ -50,10 +55,8 @@ def _conn(conn=None, db_path: Optional[str] = None):
 
 
 def _norm_ico(q: str) -> Optional[str]:
-    digits = re.sub(r"[^0-9]", "", q or "")
-    if not digits:
-        return None
-    return digits.zfill(8) if len(digits) <= 8 else digits
+    """Read a user's query as an IČO, or None if it is not one (then it is a name)."""
+    return _norm_ico_py(q)
 
 
 def _resolve(conn, q: str) -> List[tuple]:
@@ -216,7 +219,7 @@ def entity_profile(q: str, conn=None, max_evidence: int = 10,
     owners = _opt(c, f"""
         WITH pvs AS (
           SELECT DISTINCT partner_id FROM rpvs_pvs
-          WHERE {_ICO_NORM.format(c='ico')} = ? AND platnost_do IS NULL)
+          WHERE {sql_norm_ico('ico')} = ? AND platnost_do IS NULL)
         SELECT k.meno, k.priezvisko, k.je_verejny_cinitel, k.statna_prislusnost
         FROM rpvs_kuv k JOIN pvs ON pvs.partner_id = k.partner_id
         WHERE k.platnost_do IS NULL
@@ -312,7 +315,7 @@ def _owners_of_firm(c, ent) -> Dict[str, Any]:
     eid, name, ico = ent[0], ent[1], ent[2]
     rows = _opt(c, f"""
         WITH pvs AS (SELECT DISTINCT partner_id FROM rpvs_pvs
-          WHERE {_ICO_NORM.format(c='ico')} = ? AND platnost_do IS NULL)
+          WHERE {sql_norm_ico('ico')} = ? AND platnost_do IS NULL)
         SELECT k.meno, k.priezvisko, k.je_verejny_cinitel, k.statna_prislusnost
         FROM rpvs_kuv k JOIN pvs ON pvs.partner_id = k.partner_id
         WHERE k.platnost_do IS NULL ORDER BY k.priezvisko""", [ico])
@@ -341,7 +344,7 @@ def _firms_of_person(c, q) -> Dict[str, Any]:
                e.entity_id, e.canonical_name, p.ico
         FROM kuv k
         JOIN rpvs_pvs p ON p.partner_id = k.partner_id AND p.platnost_do IS NULL
-        LEFT JOIN er_entity e ON e.ico_norm = {_ICO_NORM.format(c='p.ico')}""",
+        LEFT JOIN er_entity e ON e.ico_norm = {sql_norm_ico('p.ico')}""",
         [f"%{q}%", f"%{q}%"])
     if rows is None:
         raise ToolError("RPVS not synced — run sync_rpvs.py.")
@@ -398,7 +401,7 @@ def owner_public_role(top_n: int = 25, conn=None) -> Dict[str, Any]:
     top_n = max(1, min(int(top_n), 100))
     rows = _opt(c, f"""
         WITH pvs AS (
-          SELECT DISTINCT {_ICO_NORM.format(c='ico')} ico8, partner_id
+          SELECT DISTINCT {sql_norm_ico('ico')} ico8, partner_id
           FROM rpvs_pvs WHERE ico IS NOT NULL AND ico <> '' AND platnost_do IS NULL),
         kuv AS (
           SELECT partner_id, meno, priezvisko, je_verejny_cinitel, statna_prislusnost
@@ -444,7 +447,7 @@ def foreign_owners(top_n: int = 20, conn=None) -> Dict[str, Any]:
     top_n = max(1, min(int(top_n), 100))
     rows = _opt(c, f"""
         WITH pvs AS (
-          SELECT DISTINCT {_ICO_NORM.format(c='ico')} ico8, partner_id
+          SELECT DISTINCT {sql_norm_ico('ico')} ico8, partner_id
           FROM rpvs_pvs WHERE ico IS NOT NULL AND ico <> '' AND platnost_do IS NULL),
         kuv AS (
           SELECT partner_id, meno, priezvisko, statna_prislusnost
@@ -475,6 +478,214 @@ def foreign_owners(top_n: int = 20, conn=None) -> Dict[str, Any]:
                               "payment)."])
 
 
+# --- payment layer (§ 5b invoices) ------------------------------------------
+# These are REALISED PAYMENTS, not contract commitments — the one place the twin
+# can state euros actually paid. Per-payment contract linkage tops out at 16 %
+# (SPIKE 3), so the tools below deliberately work at the SUPPLIER level, where no
+# link is needed and the answer is exact.
+
+def _payment_coverage(c) -> Dict[str, Any]:
+    """Which public bodies the invoice layer actually covers. Every payment figure
+    is bounded by this and must be quoted with it — the loaded feeds are the MF
+    resort, NOT the whole state."""
+    row = _opt(c, """SELECT COUNT(DISTINCT objednavatel_ico), COUNT(*),
+                            MIN(datum_uhrady), MAX(datum_uhrady)
+                     FROM faktura""", [])
+    if not row:
+        return {}
+    n_bodies, n_inv, d0, d1 = row[0]
+    return {"public_bodies_covered": n_bodies, "invoices": n_inv,
+            "payment_dates": [str(d0) if d0 else None, str(d1) if d1 else None]}
+
+
+def _supplier_src(c) -> str:
+    """FROM-clause for invoices keyed on the SUPPLIER, with the name bridge folded
+    in where a published IČO is missing.
+
+    The bridge is DERIVED (a name matched a CRZ party spelling); a published IČO is
+    OBSERVED. The two must stay separable in the ANSWER, not only in the tables, so
+    the source rides along as a column instead of being flattened into one key.
+    Degrades to invoices alone when the link table has not been built."""
+    ico = sql_norm_ico("f.dodavatel_ico")
+    # A derived table, not a LATERAL: DuckDB refuses correlated columns under an
+    # outer join, and every caller outer-joins the entity graph after this.
+    if _opt(c, "SELECT 1 FROM faktura_supplier_link LIMIT 1", []) is None:
+        return (f"FROM (SELECT f.*, {ico} AS sup_ico, 'observed' AS sup_src, "
+                "NULL::DOUBLE AS sup_conf FROM faktura f) f")
+    return f"""FROM (SELECT f.*,
+                COALESCE({ico}, l.dodavatel_ico) AS sup_ico,
+                CASE WHEN {ico} IS NOT NULL THEN 'observed'
+                     WHEN l.dodavatel_ico IS NOT NULL THEN 'name_match' END AS sup_src,
+                CASE WHEN {ico} IS NULL THEN l.confidence END AS sup_conf
+            FROM faktura f
+            LEFT JOIN faktura_supplier_link l ON l.faktura_uid = f.faktura_uid
+                                             AND l.dodavatel_ico IS NOT NULL) f"""
+
+
+_NAME_MATCH_CAVEAT = (
+    "Part of this total comes from invoices that publish a supplier NAME but no "
+    "IČO, bridged by matching the name against contract parties. Those euros are "
+    "DERIVED, not observed: the share and confidence are stated per body, and "
+    "names that matched several IČOs were refused rather than guessed."
+)
+
+
+_PAYMENT_CAVEATS = [
+    "Invoice coverage is PARTIAL: only public bodies whose § 5b feeds are loaded "
+    "(currently the Ministry of Finance resort). A total here is what THESE bodies "
+    "paid, never what the Slovak state paid.",
+    "Cancelled invoices (storno) are excluded; rows without a EUR amount are not "
+    "summed.",
+    "Some older feeds publish no payment date — for those the amount is observed "
+    "but the timing is not.",
+]
+
+
+@public
+def supplier_payments(q: str, conn=None, max_bodies: int = 15) -> Dict[str, Any]:
+    """How much a supplier was paid, by which public bodies — from invoices.
+
+    Supplier-level on purpose: it needs no payment->contract link, so the euro
+    figure is exact rather than a 16 % partial. Enriched with the entity graph,
+    beneficial owners and filed turnover where those exist."""
+    c = _conn(conn)
+    ico = _norm_ico(q)
+    if not ico:
+        hits = _resolve(c, q)
+        if not hits:
+            raise ToolError(f"No entity matched {q!r}.")
+        ico = _opt(c, "SELECT ico_norm FROM er_entity WHERE entity_id = ?",
+                   [hits[0][0]])
+        ico = ico[0][0] if ico else None
+    if not ico:
+        raise ToolError(f"No IČO for {q!r}; payments are keyed on the supplier IČO.")
+
+    rows = _opt(c, f"""
+        SELECT f.objednavatel_ico,
+               -- older feeds omit the buyer name; fall back to the entity graph,
+               -- then to the bare IČO rather than inventing one
+               COALESCE(MAX(f.objednavatel_nazov), MAX(b.canonical_name),
+                        f.objednavatel_ico) AS body,
+               COUNT(*) AS n, SUM(f.hodnota_eur) AS eur,
+               MIN(f.datum_uhrady), MAX(f.datum_uhrady),
+               COUNT(*) FILTER (WHERE f.sup_src = 'name_match') AS n_derived,
+               SUM(f.hodnota_eur) FILTER (WHERE f.sup_src = 'name_match') AS eur_derived,
+               MIN(f.sup_conf) FILTER (WHERE f.sup_src = 'name_match') AS conf_min
+        {_supplier_src(c)}
+        LEFT JOIN er_entity b ON b.ico_norm = {sql_norm_ico('f.objednavatel_ico')}
+        WHERE f.sup_ico = ? AND NOT COALESCE(f.storno, FALSE)
+        GROUP BY f.objednavatel_ico ORDER BY eur DESC NULLS LAST LIMIT ?""",
+        [ico, max(1, min(int(max_bodies), 50))])
+    if rows is None:
+        raise ToolError("Invoice layer not loaded — run scripts/sync_faktury.py.")
+    if not rows:
+        return ga.answer("supplier_payments", q, signal={"total_eur": 0.0},
+                         paid_by=[], nodes=[], edges=[],
+                         caveats=["No invoices from the loaded feeds name this "
+                                  "supplier — which does not mean it was paid "
+                                  "nothing; see coverage."] + _PAYMENT_CAVEATS,
+                         coverage=_payment_coverage(c))
+
+    name = _opt(c, """SELECT COALESCE(MAX(e.canonical_name), MAX(f.dodavatel_nazov))
+        FROM faktura f LEFT JOIN er_entity e ON e.ico_norm = {sql_norm_ico('f.dodavatel_ico')}
+        WHERE {sql_norm_ico('f.dodavatel_ico')} = ?""", [ico])
+    name = (name[0][0] if name else None) or q
+    ent = _opt(c, "SELECT entity_id FROM er_entity WHERE ico_norm = ? LIMIT 1", [ico])
+    entity_id = ent[0][0] if ent else None
+
+    paid_by = [{"public_body": r[1], "public_body_ico": r[0], "invoices": r[2],
+                "eur": round(r[3] or 0, 2),
+                "first_payment": str(r[4]) if r[4] else None,
+                "last_payment": str(r[5]) if r[5] else None,
+                # provenance travels WITH the euros, per body
+                "invoices_name_matched": r[6] or 0,
+                "eur_name_matched": round(r[7] or 0, 2),
+                "provenance": ("observed" if not r[6]
+                               else "derived" if r[6] == r[2] else "mixed"),
+                "name_match_confidence": r[8]} for r in rows]
+    total = round(sum(b["eur"] for b in paid_by), 2)
+    derived_eur = round(sum(b["eur_name_matched"] for b in paid_by), 2)
+
+    nodes = [ga.entity_node(entity_id, name, ico)] if entity_id else []
+    edges = []
+    for b in paid_by:
+        nodes.append({"id": f"body:{b['public_body_ico']}", "kind": "public_body",
+                      "label": b["public_body"], "ico": b["public_body_ico"]})
+        edges.append({"kind": "paid", "source": f"body:{b['public_body_ico']}",
+                      "target": (nodes[0]["id"] if entity_id else f"ico:{ico}"),
+                      "amount_eur": b["eur"], "invoices": b["invoices"],
+                      "eur_name_matched": b["eur_name_matched"],
+                      "provenance": b["provenance"]})
+
+    extra = []
+    if entity_id:
+        own = _opt(c, """SELECT COUNT(*) FROM rpvs_pvs p
+            WHERE {sql_norm_ico('p.ico')} = ? AND p.platnost_do IS NULL""", [ico])
+        if own and own[0][0]:
+            extra.append(f"{own[0][0]} current RPVS beneficial-owner record(s) — "
+                         "see owner_chain.")
+        rev = _opt(c, """SELECT MAX(recent_revenue) FROM entity_state_dependence
+            WHERE entity_id = ?""", [entity_id])
+        if rev and rev[0][0]:
+            extra.append(f"Filed turnover on record: €{rev[0][0]:,.0f} "
+                         "(registeruz) — comparable only with care.")
+
+    return ga.answer("supplier_payments", q,
+                     signal={"total_eur": total, "public_bodies": len(paid_by),
+                             "invoices": sum(b["invoices"] for b in paid_by),
+                             "observed_eur": round(total - derived_eur, 2),
+                             "name_matched_eur": derived_eur,
+                             "note": "REALISED payments from loaded § 5b invoice "
+                                     "feeds; not contract commitments."},
+                     paid_by=paid_by, nodes=nodes, edges=edges,
+                     coverage=_payment_coverage(c),
+                     caveats=extra + ([_NAME_MATCH_CAVEAT] if derived_eur else [])
+                             + _PAYMENT_CAVEATS)
+
+
+@public
+def cross_body_suppliers(min_bodies: int = 3, top_n: int = 20,
+                         conn=None) -> Dict[str, Any]:
+    """Suppliers paid by several public bodies — the view no single register gives.
+
+    A neutral structural fact: it says a firm sells across the state, nothing more."""
+    c = _conn(conn)
+    rows = _opt(c, f"""
+        SELECT f.sup_ico AS ico,
+               COALESCE(MAX(e.canonical_name), MAX(f.dodavatel_nazov)) AS nm,
+               COUNT(DISTINCT f.objednavatel_ico) AS n_bodies,
+               COUNT(*) AS n_inv, SUM(f.hodnota_eur) AS eur,
+               MAX(e.entity_id) AS entity_id,
+               SUM(f.hodnota_eur) FILTER (WHERE f.sup_src = 'name_match') AS eur_d,
+               COUNT(DISTINCT f.objednavatel_ico)
+                 FILTER (WHERE f.sup_src = 'observed') AS n_bodies_obs
+        {_supplier_src(c)}
+        LEFT JOIN er_entity e ON e.ico_norm = f.sup_ico
+        WHERE f.sup_ico IS NOT NULL AND NOT COALESCE(f.storno, FALSE)
+        GROUP BY 1 HAVING COUNT(DISTINCT f.objednavatel_ico) >= ?
+        ORDER BY eur DESC NULLS LAST LIMIT ?""",
+        [max(2, int(min_bodies)), max(1, min(int(top_n), 100))])
+    if rows is None:
+        raise ToolError("Invoice layer not loaded — run scripts/sync_faktury.py.")
+    items = [{"name": r[1], "ico": r[0], "public_bodies": r[2], "invoices": r[3],
+              "eur": round(r[4] or 0, 2), "entity_id": r[5],
+              "eur_name_matched": round(r[6] or 0, 2),
+              # the honest version of the cross-body claim: how many bodies still
+              # reach this supplier through a PUBLISHED IČO alone
+              "public_bodies_observed": r[7] or 0} for r in rows]
+    nodes = [ga.entity_node(i["entity_id"], i["name"], i["ico"])
+             for i in items if i["entity_id"]]
+    derived_any = any(i["eur_name_matched"] for i in items)
+    return ga.answer("cross_body_suppliers", {"min_bodies": min_bodies},
+                     items=items, nodes=nodes, edges=[],
+                     coverage=_payment_coverage(c),
+                     caveats=["Selling to several public bodies is normal for "
+                              "utilities, telecoms and IT — a structural fact, "
+                              "not a signal about any party."]
+                             + ([_NAME_MATCH_CAVEAT] if derived_any else [])
+                             + _PAYMENT_CAVEATS)
+
+
 @public
 def data_quality(conn=None) -> Dict[str, Any]:
     """The honesty tool: amount-gate flag counts, dependence buckets, ER coverage,
@@ -497,6 +708,22 @@ def data_quality(conn=None) -> Dict[str, Any]:
         "entities": scalar("SELECT COUNT(*) FROM er_entity"),
         "resolved_edges": scalar("SELECT COUNT(*) FROM er_edge"),
         "unresolved_records": scalar("SELECT COUNT(*) FROM er_unresolved"),
+        # D-042: an IČO is 8 digits. Anything else in a key column is junk that a
+        # join will happily merge on ('FOnepodnikateľ' once held 190 spellings).
+        # Every entry here must be 0; a non-zero means a table was built with the
+        # old normaliser and needs scripts/rebuild_identity.py.
+        "junk_ico_keys": {t: scalar(
+            f"SELECT COUNT(*) FROM {t} WHERE {c} IS NOT NULL "
+            f"AND NOT regexp_matches({c}, '^[0-9]{{8}}$')")
+            for t, c in (("er_entity", "ico_norm"), ("er_name_variant", "ico_norm"),
+                         ("faktura_supplier_link", "dodavatel_ico"))},
+    }
+    asof = scalar("SELECT MAX(dump_date) FROM crz_raw")
+    signal["freshness"] = {
+        "contracts_as_of": str(asof) if asof else None,
+        "days_behind": (date.today() - asof).days if asof else None,
+        "last_successful_refresh": str(scalar(
+            "SELECT MAX(finished_at) FROM pipeline_run WHERE status = 'ok'") or "") or None,
     }
     return ga.answer("data_quality", None, signal=signal,
                      note=("Coverage + exclusions. Non-'ok' amount flags and "

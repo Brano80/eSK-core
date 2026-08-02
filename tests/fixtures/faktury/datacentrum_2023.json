@@ -1,0 +1,11 @@
+[
+ {"FakturaID":"2023/0209100001","PlneniePopis":"Mobilné telefóny","PlnenieHodnota":98,
+  "FakturaMena":"EUR","FakturaPlnenieHodnotaEur":98,"PriznakSDph":false,"PriznakStorna":false,
+  "ZmluvaId":"","ObjednavkaID":"1000000348","FakturaDatumDorucenia":"2023-01-03",
+  "FakturaDatumUhrady":"2023-01-18","ObjednavatelNazov":"DataCentrum","ObjednavatelICO":"00151564",
+  "DodavatelNazov":"Orange Slovensko, a.s.","DodavatelICO":"35697270","DodavatelPriznakFO":false,
+  "DodavatelPravnaFormaKod":"121"},
+ {"FakturaID":"2023/0209100002","PlnenieHodnota":0,"FakturaMena":"EUR","FakturaPlnenieHodnotaEur":0,
+  "PriznakSDph":false,"PriznakStorna":true,"ObjednavatelICO":"00151564","DodavatelICO":"31333532",
+  "DodavatelNazov":"Storno dodávateľ","FakturaDatumUhrady":"2023-02-01"}
+]

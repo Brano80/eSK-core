@@ -2,8 +2,8 @@ publiccodeYmlVersion: "0.4"
 
 name: eSK core
 url: "https://github.com/Brano80/eSK-core"
-softwareVersion: "0.1.0"
-releaseDate: "2026-07-19"
+softwareVersion: "0.2.0"
+releaseDate: "2026-08-02"
 softwareType: library
 developmentStatus: development
 
@@ -25,18 +25,32 @@ description:
       registers
     longDescription: >
       eSK core is the open method behind eSK: connectors for the Slovak
-      public registers (RPO legal entities, CRZ contracts, registeruz financial
-      statements, RPVS beneficial ownership), data-quality gates, entity and
-      person resolution with explicit confidence, a canonical schema, and a
+      public registers (RPO legal entities — also via the Ekosystém RPO V2 bulk
+      change-feed, CRZ contracts, registeruz financial statements, RPVS
+      beneficial ownership, Finančná správa VAT-status and tax-debtor open data,
+      ITMS2014+ EU-fund projects and accounting documents, and Eurostat sectoral
+      accounts), data-quality gates, entity and person resolution with explicit
+      confidence, a canonical schema, a reconciliation engine, and a
       provenance-gated query layer that answers questions as a graph of nodes,
-      edges and evidence. Every figure carries its provenance, contract amounts
-      are labelled as ordinal commitments rather than payments, and every signal
-      is a review item with evidence and the model draws no conclusions about any
-      party. The resolved database,
-      the derived signals and all person-level data are deliberately NOT part of
-      this repository; see GOVERNANCE.md for the boundary and its legal basis.
+      edges and evidence. The reconciliation engine (M0 to M2.1) builds the
+      from-whom-to-whom matrix of realised section 5b payments, attaches the
+      budget-outturn and filed-turnover margins, runs the consistency gate so
+      every euro has a source and a sink, rolls the counterparty side up to
+      ESA2010 sectors, and bonds the yearly total to the Eurostat macro figure
+      for government purchases; the same gate is applied to the EU-fund channel
+      (E0). Every figure carries its provenance, contract amounts are labelled as
+      ordinal commitments rather than payments, published-invoice payments are
+      kept apart from those commitments as the realised leg, and every signal is
+      a review item with evidence — the model draws no conclusions about any
+      party. The resolved database, the derived signals and all person-level data
+      are deliberately NOT part of this repository; see GOVERNANCE.md for the
+      boundary and its legal basis.
     features:
       - Slovak public-register connectors with replayable raw payload ledgers
+      - Connectors for Finančná správa (VAT), ITMS2014+ EU funds and Eurostat macro accounts
+      - Consistency-gated reconciliation engine (M0 to M2.1) with source-equals-sink balancing
+      - Section 5b payment layer with VAT as-of annotation, kept apart from contract commitments
+      - EU-fund flow through the same gate (E0)
       - Data-quality gates and provenance on every figure
       - Entity and person resolution with confidence scores, never 1.0
       - Provenance-gated query layer (MCP server + plain-language crew)

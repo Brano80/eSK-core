@@ -54,6 +54,9 @@ except Exception as ex:
              f"po jeho dobehnutí; alebo ešte nebežali build skripty. ({ex})")
     st.stop()
 
+asof = q("SELECT MAX(dump_date) FROM crz_raw").iloc[0, 0]
+st.caption(f"Dáta k dátumu: **{asof}** — zmluvy sa dopĺňajú denným prírastkom z CRZ.")
+
 a, b, c, d = st.columns(4)
 a.metric("Zmluvy (CRZ)", f"{int(k.c):,}")
 b.metric("Entity", f"{int(k.e):,}")

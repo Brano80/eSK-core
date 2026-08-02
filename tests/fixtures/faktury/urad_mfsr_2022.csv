@@ -1,0 +1,4 @@
+Číslo faktúry;Dátum doručenia faktúry;Názov dodávateľa;Sídlo dodávateľa;IČO dodávateľa;Popis fakturovaného plnenia;Hodnota fakturovaného plnenia;Číslo zmluvy;Číslo objednávky;s/bez DPH;Mena
+2022/001;15.03.2022;Slovak Telekom, a.s.;Bajkalská 28, Bratislava;35763469;telekomunikačné služby 02/2022;1234.56;ZM-2019-45;;s DPH;EUR
+2022/002;20.03.2022;Kancelárske potreby s.r.o.;Hlavná 1, Košice;36000001;kancelárske potreby;89.90;;OBJ-2022-11;s DPH;EUR
+2022/003;;Bez hodnoty s.r.o.;Nezn.;36000002;riadok bez hodnoty;;;;s DPH;EUR

@@ -139,3 +139,24 @@ def test_iter_contracts_quarantines_missing_id():
     got = list(crz.iter_contracts(xml, "2026-07-11"))
     assert len(got) == 1
     assert got[0]["crz_contract"][0]["crz_id"] == 5
+
+
+def test_missing_days_window_and_cap():
+    """The refresh window: last loaded dump + 1 .. yesterday, gaps included,
+    today never fetched (dumps are published for the previous day), and capped."""
+    from datetime import date
+    from pathlib import Path as _P
+    from connectors import crz
+    root = _P(__file__).resolve().parents[1]
+    c = duckdb.connect(":memory:")
+    c.execute((root / "schema" / "crz_v0.sql").read_text(encoding="utf-8"))
+    c.execute("INSERT INTO crz_raw (dump_date, url, path, sha256, n_records, fetched_at) "
+              "VALUES (DATE '2026-07-09','u','p','s',1,now()), "
+              "(DATE '2026-07-11','u','p','s',1,now())")
+    got = crz.missing_days(c, date(2026, 7, 15))
+    assert got == ["2026-07-12", "2026-07-13", "2026-07-14"]
+    assert "2026-07-15" not in got                     # today is never fetched
+    assert len(crz.missing_days(c, date(2027, 1, 1), max_days=5)) == 5   # capped
+    empty = duckdb.connect(":memory:")
+    empty.execute((root / "schema" / "crz_v0.sql").read_text(encoding="utf-8"))
+    assert crz.missing_days(empty, date(2026, 7, 15)) == ["2026-07-14"]  # cold start

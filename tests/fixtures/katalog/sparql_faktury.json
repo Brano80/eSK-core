@@ -1,0 +1,15 @@
+{"head":{"vars":["pub","title","url","fmt"]},
+ "results":{"bindings":[
+  {"pub":{"value":"Ministerstvo dopravy SR"},"title":{"value":"Faktúry 2025"},
+   "url":{"value":"https://x.sk/md/faktury-2025.json"},"fmt":{"value":"http://publications.europa.eu/resource/authority/file-type/JSON"}},
+  {"pub":{"value":"Ministerstvo dopravy SR"},"title":{"value":"Faktúry 2025"},
+   "url":{"value":"https://x.sk/md/faktury-2025.csv"},"fmt":{"value":"http://publications.europa.eu/resource/authority/file-type/CSV"}},
+  {"pub":{"value":"Ministerstvo dopravy SR"},"title":{"value":"Faktúry 2024"},
+   "url":{"value":"https://x.sk/md/faktury-2024.csv"},"fmt":{"value":"CSV"}},
+  {"pub":{"value":"Národná diaľničná spoločnosť"},"title":{"value":"Faktúry NDS"},
+   "url":{"value":"https://x.sk/nds/f.xml"},"fmt":{"value":"XML"}},
+  {"pub":{"value":"RÚVZ Komárno"},"title":{"value":"Faktúry 2023"},
+   "url":{"value":"https://x.sk/ruvz/f.pdf"},"fmt":{"value":"PDF"}},
+  {"pub":{"value":"Múzeum"},"title":{"value":"Faktúry múzea"},
+   "url":{"value":"https://x.sk/m/f.xlsx"},"fmt":{"value":"XLSX"}}
+ ]}}

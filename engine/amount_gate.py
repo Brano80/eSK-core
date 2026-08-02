@@ -37,6 +37,7 @@ def flag_amounts(conn) -> int:
     conn.execute("DELETE FROM crz_amount_flag")
     conn.execute(f"""
         INSERT INTO crz_amount_flag
+        (crz_id, amount_total, flag, reason, derived_at, provenance)
         SELECT crz_id, amount_total,
           CASE
             WHEN amount_total > {IMPLAUSIBLE_ABS} THEN 'implausible'

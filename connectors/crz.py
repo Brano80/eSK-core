@@ -168,7 +168,7 @@ def parse_contract(el: ET.Element, dump_date: str) -> dict[str, list[dict]]:
     }
     attachments = []
     prilohy = el.find("prilohy")
-    for p in (prilohy or []):
+    for p in (prilohy if prilohy is not None else []):
         att_id = _t(p, "ID")
         attachments.append({
             "crz_id": crz_id,
@@ -267,6 +267,25 @@ def sync_dump(conn, day: str, raw_dir: Optional[Path] = None,
         conn.execute("ROLLBACK")
         raise
     return len(contracts)
+
+
+def missing_days(conn, today, max_days: int = 30) -> list[str]:
+    """CRZ days we do NOT hold, from the last loaded dump up to yesterday.
+
+    Dumps are published for the previous day, so `today` itself is never fetched.
+    Capped at `max_days` so a nightly refresh can never silently turn into a full
+    backfill — a long gap is surfaced instead of swallowed."""
+    from datetime import timedelta
+    have = {r[0] for r in conn.execute(
+        "SELECT DISTINCT dump_date FROM crz_raw").fetchall()}
+    end = today - timedelta(days=1)
+    start = (max(have) + timedelta(days=1)) if have else end
+    out, d = [], start
+    while d <= end and len(out) < max_days:
+        if d not in have:
+            out.append(d.isoformat())
+        d += timedelta(days=1)
+    return out
 
 
 def backfill_days(start: str, end: str) -> Iterable[str]:

@@ -39,3 +39,23 @@ CREATE TABLE IF NOT EXISTS er_unresolved (
     evidence     VARCHAR,
     derived_at   TIMESTAMP NOT NULL
 );
+
+-- Name-variant dictionary: every distinct spelling a real IČO appears under, with
+-- how often. Measured 2026-07-22: ÚPSVR shows up under 2,137 spellings, a regional
+-- authority under 1,984. We already pick a modal canonical name and DISCARD the
+-- rest; this keeps them.
+--
+-- Why it is an asset, not waste: the variant->IČO map is training data nobody else
+-- in SK holds. It powers the no-IČO matcher (name-only parties, 2.3M mentions) and
+-- is publishable open data that makes other SK data projects want our entity spine.
+-- Placeholder keys are already excluded upstream by norm_ico (D-030), so no fake
+-- entity can accrue variants here.
+CREATE TABLE IF NOT EXISTS er_name_variant (
+    ico_norm     VARCHAR NOT NULL,
+    name_variant VARCHAR NOT NULL,      -- as observed, trimmed; original casing/accents kept
+    name_norm    VARCHAR,               -- deaccented lowercase, the match key
+    n            INTEGER NOT NULL,      -- mentions carrying this exact spelling
+    is_canonical BOOLEAN NOT NULL DEFAULT FALSE,
+    derived_at   TIMESTAMP NOT NULL,
+    PRIMARY KEY (ico_norm, name_variant)
+);
